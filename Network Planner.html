@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Light Point - Network Rack Planner</title>
+  <style>
+    body {
+      font-family: 'Segoe UI', sans-serif;
+      background: #f5f7fb;
+      margin: 0;
+      padding: 20px;
+      display: flex;
+      justify-content: center;
+    }
+
+    .container {
+      max-width: 1000px;
+      background: white;
+      padding: 30px;
+      border-radius: 12px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+    }
+
+    .logo {
+      display: flex;
+      justify-content: center;
+      margin-bottom: 20px;
+    }
+
+    .logo img {
+      height: 52px;
+    }
+
+    h1 {
+      text-align: center;
+      color: #333;
+      margin-bottom: 20px;
+    }
+
+    input, button {
+      padding: 10px;
+      margin: 8px 0;
+      width: 100%;
+      border-radius: 6px;
+      border: 1px solid #ccc;
+      box-sizing: border-box;
+    }
+
+    button {
+      background-color: #007bff;
+      color: white;
+      border: none;
+      cursor: pointer;
+      transition: background 0.3s;
+    }
+
+    button:hover {
+      background-color: #0056b3;
+    }
+
+    .box {
+      border: 1px solid #ddd;
+      padding: 15px;
+      margin-top: 20px;
+      border-radius: 8px;
+      background: #f9f9f9;
+    }
+
+    .rack {
+      display: flex;
+      flex-direction: column-reverse;
+      align-items: stretch;
+      border: 2px solid #444;
+      width: 220px;
+      margin: 10px auto;
+      background: #f0f0f0;
+    }
+
+    .rack-unit {
+      border-top: 1px solid #aaa;
+      padding: 4px;
+      font-size: 12px;
+      text-align: center;
+    }
+
+    .switch-24 { background-color: #cce5ff; }
+    .switch-48 { background-color: #99ccff; }
+    .patch { background-color: #e6ccff; }
+    .manager { background-color: #ffe0b3; }
+    .shared { background-color: #cccccc; }
+
+    .checkboxes {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 15px;
+    }
+
+    .checkboxes label {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    @media (max-width: 600px) {
+      .rack { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <div class="logo">
+    <img src="https://www.lightpointegypt.com/wp-content/uploads/2024/07/Light-Point-Logo-Web0-197x52.png" alt="Light Point Logo">
+  </div>
+
+  <h1>Network Rack Planner</h1>
+
+  <label>Number of Network Points:</label>
+  <input type="number" id="points" placeholder="e.g. 120" />
+
+  <label>Average Cable Length (meters):</label>
+  <input type="number" id="avgLength" placeholder="e.g. 80" />
+
+  <div class="checkboxes">
+    <label><input type="checkbox" id="firewall" checked>Firewall (1U)</label>
+    <label><input type="checkbox" id="router" checked>Router (1U)</label>
+    <label><input type="checkbox" id="pdu" checked>Power Strip (1U)</label>
+    <label><input type="checkbox" id="pbx" checked>IP PBX (1U)</label>
+    <label><input type="checkbox" id="gateway" checked>VoIP Gateway (1U)</label>
+  </div>
+
+  <button onclick="calculate()">Calculate</button>
+
+  <div id="results"></div>
+</div>
+
+<script>
+  function createRackBlocks(type, count, sharedDevices) {
+    let blocks = [];
+
+    for (let i = 1; i <= count; i++) {
+      if (type === 24) {
+        blocks.push({ label: `Cable Mgmt ${i}`, u: 1, class: 'manager' });
+        blocks.push({ label: `Patch Panel ${i}`, u: 1, class: 'patch' });
+        blocks.push({ label: `Switch 24P ${i}`, u: 1, class: 'switch-24' });
+      } else if (type === 48) {
+        blocks.push({ label: `Cable Mgmt ${i*2}`, u: 1, class: 'manager' });
+        blocks.push({ label: `Cable Mgmt ${i*2-1}`, u: 1, class: 'manager' });
+        blocks.push({ label: `Patch Panel ${i*2}`, u: 1, class: 'patch' });
+        blocks.push({ label: `Patch Panel ${i*2-1}`, u: 1, class: 'patch' });
+        blocks.push({ label: `Switch 48P ${i}`, u: 1, class: 'switch-48' });
+      }
+    }
+
+    sharedDevices.forEach(device => {
+      blocks.push({ label: device.name, u: 1, class: 'shared' });
+    });
+
+    return blocks;
+  }
+
+  function renderRack(blocks) {
+    let html = '<div class="rack">';
+    blocks.forEach(block => {
+      for (let i = 0; i < block.u; i++) {
+        const label = i === 0 ? block.label : '';
+        html += `<div class="rack-unit ${block.class}">${label}</div>`;
+      }
+    });
+    html += '</div>';
+    return html;
+  }
+
+  function calculate() {
+    const points = parseInt(document.getElementById("points").value);
+    const avgLength = parseFloat(document.getElementById("avgLength").value);
+
+    if (!points || points <= 0 || !avgLength || avgLength <= 0) {
+      alert("❌ Please enter valid values for both network points and average cable length.");
+      return;
+    }
+
+    const patchPerPoint = 1;
+    const keystonesPerPoint = 2;
+    const patchPanelPorts = 24;
+    const rollLength = 305;
+
+    const switches24 = Math.ceil(points / 24);
+    const switches48 = Math.ceil(points / 48);
+    const combo48 = Math.floor(points / 48);
+    const remainder = points % 48;
+    const combo24 = Math.ceil(remainder / 24);
+
+    const patchPanels24 = Math.ceil(points / patchPanelPorts);
+    const cableMeters = points * avgLength;
+    const patchChords = points * patchPerPoint;
+    const keystones = points * keystonesPerPoint;
+    const cableManagers = patchPanels24;
+    const cableRolls = Math.ceil(cableMeters / rollLength);
+
+    const sharedDevices = [];
+    if (document.getElementById("firewall").checked) sharedDevices.push({ name: "Firewall", u: 1 });
+    if (document.getElementById("router").checked) sharedDevices.push({ name: "Router", u: 1 });
+    if (document.getElementById("pdu").checked) sharedDevices.push({ name: "Power Strip (PDU)", u: 1 });
+    if (document.getElementById("pbx").checked) sharedDevices.push({ name: "IP PBX", u: 1 });
+    if (document.getElementById("gateway").checked) sharedDevices.push({ name: "VoIP Gateway", u: 1 });
+
+    const sharedU = sharedDevices.length;
+
+    const rackUnits24 = switches24 * 3 + sharedU;
+    const rackUnits48 = switches48 * 5 + sharedU;
+    const rackUnitsCombo = combo48 * 5 + combo24 * 3 + sharedU;
+
+    const layout24 = renderRack(createRackBlocks(24, switches24, sharedDevices));
+    const layout48 = renderRack(createRackBlocks(48, switches48, sharedDevices));
+    const layoutCombo = renderRack([...createRackBlocks(48, combo48, []), ...createRackBlocks(24, combo24, sharedDevices)]);
+
+    const resultHTML = `
+      <div class="box">
+        <h3>Option 1: 24-Port Switches</h3>
+        <p>Switches: ${switches24}</p>
+        <p>Rack Units: ${rackUnits24}U</p>
+        ${layout24}
+      </div>
+
+      <div class="box">
+        <h3>Option 2: 48-Port Switches</h3>
+        <p>Switches: ${switches48}</p>
+        <p>Rack Units: ${rackUnits48}U</p>
+        ${layout48}
+      </div>
+
+      <div class="box">
+        <h3>Option 3: Mixed Switches</h3>
+        <p>48-Port Switches: ${combo48}</p>
+        <p>24-Port Switches: ${combo24}</p>
+        <p>Total Switches: ${combo48 + combo24}</p>
+        <p>Rack Units: ${rackUnitsCombo}U</p>
+        ${layoutCombo}
+      </div>
+
+      <div class="box">
+        <h3>Common Materials</h3>
+        <p>Patch Panels (24-port): ${patchPanels24}</p>
+        <p>Cable Managers: ${cableManagers}</p>
+        <p>Patch Chords (1 per point): ${patchChords}</p>
+        <p>Keystones (2 per point): ${keystones}</p>
+        <p>Total Cable: ${cableMeters} meters</p>
+        <p>305m Rolls Needed: ${cableRolls} rolls</p>
+      </div>
+    `;
+
+    document.getElementById("results").innerHTML = resultHTML;
+  }
+</script>
+
+</body>
+</html>
